@@ -1,0 +1,16 @@
+node_modules
+dados
+.git
+.gitignore
+.env
+.env.*
+*.log
+*.tmp
+*.bak
+*.key
+*.pem
+.vscode
+.idea
+coverage
+.stryker-tmp
+reports
