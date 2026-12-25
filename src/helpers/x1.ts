@@ -7,7 +7,16 @@ import path from "node:path";
 import { paths } from "../config/paths.js";
 import { readJson, updateJson } from "../storage/jsonStore.js";
 
-export type X1DivisionKey = "lenda" | "elite" | "ouro" | "prata" | "bronze";
+export type X1DivisionKey =
+  | "supremo"
+  | "imortal"
+  | "graomestre"
+  | "mestre"
+  | "lenda"
+  | "elite"
+  | "ouro"
+  | "prata"
+  | "bronze";
 
 export type X1PlayerStats = {
   userId: string;
@@ -286,6 +295,10 @@ function storageOptions() {
 }
 
 export function getX1DivisionKey(points: number): X1DivisionKey {
+  if (points >= 300) return "supremo";
+  if (points >= 230) return "imortal";
+  if (points >= 170) return "graomestre";
+  if (points >= 120) return "mestre";
   if (points >= 80) return "lenda";
   if (points >= 50) return "elite";
   if (points >= 30) return "ouro";
@@ -295,6 +308,10 @@ export function getX1DivisionKey(points: number): X1DivisionKey {
 
 export function getX1DivisionEmoji(division: X1DivisionKey): string {
   switch (division) {
+    case "supremo": return "🏆";
+    case "imortal": return "🔱";
+    case "graomestre": return "🎖️";
+    case "mestre": return "⚔️";
     case "lenda": return "👑";
     case "elite": return "💎";
     case "ouro": return "🥇";
@@ -1004,6 +1021,83 @@ export async function adminForceConfirmX1(
     data.confirmedMatches.push(confirmedMatch);
 
     result = { ok: true, match: confirmedMatch, challengerStats, challengedStats };
+    return data;
+  });
+
+  return result;
+}
+
+function recomputePlayersFromConfirmedMatches(confirmedMatches: X1Match[]): Record<string, X1PlayerStats> {
+  const players: Record<string, X1PlayerStats> = {};
+  for (const match of confirmedMatches) {
+    const cGoals = match.challengerGoals ?? 0;
+    const dGoals = match.challengedGoals ?? 0;
+    const confirmedAt = match.confirmedAt ?? match.createdAt;
+    const prevC = players[match.challenger] ?? emptyPlayerStats(match.challenger);
+    const prevD = players[match.challenged] ?? emptyPlayerStats(match.challenged);
+    players[match.challenger] = applyMatchToPlayer(prevC, cGoals, dGoals, confirmedAt);
+    players[match.challenged] = applyMatchToPlayer(prevD, dGoals, cGoals, confirmedAt);
+  }
+  return players;
+}
+
+export type RemoveMatchResult =
+  | { ok: true; match: X1Match }
+  | { ok: false; reason: "not_found" };
+
+export async function removeConfirmedX1Match(groupId: string, matchId: string): Promise<RemoveMatchResult> {
+  let result: RemoveMatchResult = { ok: false, reason: "not_found" };
+
+  await updateJson(x1FilePath(groupId), storageOptions(), (data) => {
+    const idx = data.confirmedMatches.findIndex((m) => m.id === matchId || m.id.startsWith(matchId));
+    if (idx === -1) {
+      result = { ok: false, reason: "not_found" };
+      return data;
+    }
+
+    const [removed] = data.confirmedMatches.splice(idx, 1);
+    data.players = recomputePlayersFromConfirmedMatches(data.confirmedMatches);
+    result = { ok: true, match: removed };
+    return data;
+  });
+
+  return result;
+}
+
+export type RemoveRivalryResult =
+  | { ok: true; removedCount: number }
+  | { ok: false; reason: "not_found" };
+
+export async function removeRivalryX1Matches(
+  groupId: string,
+  playerA: string,
+  playerB: string,
+): Promise<RemoveRivalryResult> {
+  let result: RemoveRivalryResult = { ok: false, reason: "not_found" };
+
+  await updateJson(x1FilePath(groupId), storageOptions(), (data) => {
+    const remaining: X1Match[] = [];
+    let removedCount = 0;
+
+    for (const match of data.confirmedMatches) {
+      const isPair =
+        (match.challenger === playerA && match.challenged === playerB)
+        || (match.challenger === playerB && match.challenged === playerA);
+      if (isPair) {
+        removedCount += 1;
+      } else {
+        remaining.push(match);
+      }
+    }
+
+    if (removedCount === 0) {
+      result = { ok: false, reason: "not_found" };
+      return data;
+    }
+
+    data.confirmedMatches = remaining;
+    data.players = recomputePlayersFromConfirmedMatches(remaining);
+    result = { ok: true, removedCount };
     return data;
   });
 

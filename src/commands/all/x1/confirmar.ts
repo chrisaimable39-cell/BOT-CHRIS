@@ -3,6 +3,8 @@
  * @project Misa Bot
  */
 import { getBotConfig } from "../../../config.js";
+import { recordXClanMatch } from "../../../helpers/clans.js";
+import { settleMatchEconomy } from "../../../helpers/economy.js";
 import { confirmX1Result, formatX1Mention, getX1DivisionKey } from "../../../helpers/x1.js";
 import { formatDivisionLabel, replyX1 } from "../../../helpers/x1Messages.js";
 import { Command } from "../../../types/Command.js";
@@ -42,6 +44,9 @@ const confirmarCommand: Command = {
 
     const config = await getBotConfig();
     const { match, challengerStats, challengedStats } = outcome;
+    const eco = await settleMatchEconomy(from, match);
+    const xClan = await recordXClanMatch(from, match);
+
     const challengerDiv = formatDivisionLabel(getX1DivisionKey(challengerStats.points), t);
     const challengedDiv = formatDivisionLabel(getX1DivisionKey(challengedStats.points), t);
 
@@ -53,22 +58,51 @@ const confirmarCommand: Command = {
         winner: formatX1Mention(challengerGoals > challengedGoals ? match.challenger : match.challenged),
       });
 
+    const baseText = t("commands.confirmar.confirmed", {
+      botName: config.botName,
+      challenger: formatX1Mention(match.challenger),
+      challenged: formatX1Mention(match.challenged),
+      challengerGoals: String(challengerGoals),
+      challengedGoals: String(challengedGoals),
+      resultLine,
+      challengerPoints: String(challengerStats.points),
+      challengedPoints: String(challengedStats.points),
+      challengerDivision: challengerDiv,
+      challengedDivision: challengedDiv,
+    });
+
+    const extraLines: string[] = [];
+    if (eco.challengerCoins > 0 || eco.challengedCoins > 0) {
+      extraLines.push(
+        "",
+        "🪙 *Moedas ganhas:*",
+        `• ${formatX1Mention(match.challenger)}: *+${eco.challengerCoins} moedas*`,
+        `• ${formatX1Mention(match.challenged)}: *+${eco.challengedCoins} moedas*`,
+      );
+    }
+
+    if (eco.payouts.length > 0) {
+      extraLines.push("", `🎲 *Apostas pagas:* ${eco.payouts.length} apostador(es) vencedor(es)!`);
+    } else if (eco.refunded.length > 0) {
+      extraLines.push("", `🎲 *Apostas devolvidas:* ${eco.refunded.length} aposta(s).`);
+    }
+
+    if (xClan.isXClan) {
+      extraLines.push(
+        "",
+        xClan.winnerClan
+          ? `🛡️ *XClã:* *[${xClan.winnerClan.tag}] ${xClan.winnerClan.name}* (+3 pts para o clã!)`
+          : `🛡️ *XClã:* *[${xClan.challengerClan.tag}]* e *[${xClan.challengedClan.tag}]* (+1 pt cada)`,
+      );
+    }
+
+    const finalText = extraLines.length > 0 ? `${baseText}\n${extraLines.join("\n")}` : baseText;
+
     await replyX1(
       misa,
       message,
       from,
-      t("commands.confirmar.confirmed", {
-        botName: config.botName,
-        challenger: formatX1Mention(match.challenger),
-        challenged: formatX1Mention(match.challenged),
-        challengerGoals: String(challengerGoals),
-        challengedGoals: String(challengedGoals),
-        resultLine,
-        challengerPoints: String(challengerStats.points),
-        challengedPoints: String(challengedStats.points),
-        challengerDivision: challengerDiv,
-        challengedDivision: challengedDiv,
-      }),
+      finalText,
       [match.challenger, match.challenged],
     );
   },

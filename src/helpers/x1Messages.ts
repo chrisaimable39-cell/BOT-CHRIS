@@ -25,11 +25,26 @@ export async function resolveOptionalTargetLid(
   return { status: "ok", lid };
 }
 
+const DIVISION_FALLBACKS: Record<string, string> = {
+  supremo: "Supremo",
+  imortal: "Imortal",
+  graomestre: "Grão-Mestre",
+  mestre: "Mestre",
+  lenda: "Lenda",
+  elite: "Elite",
+  ouro: "Ouro",
+  prata: "Prata",
+  bronze: "Bronze",
+};
+
 export function formatDivisionLabel(
   division: X1DivisionKey,
   t: (key: string, vars?: Record<string, string>) => string,
 ): string {
-  return `${getX1DivisionEmoji(division)} ${t(`commands.x1.divisions.${division}`)}`;
+  const key = `commands.x1.divisions.${division}`;
+  const translated = t(key);
+  const label = translated === key ? (DIVISION_FALLBACKS[division] ?? division) : translated;
+  return `${getX1DivisionEmoji(division)} ${label}`;
 }
 
 export function formatX1Date(iso: string, locale: Locale): string {

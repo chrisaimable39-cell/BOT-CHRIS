@@ -1,3 +1,5 @@
+import { recordXClanMatch } from "../../../helpers/clans.js";
+import { settleMatchEconomy } from "../../../helpers/economy.js";
 import { adminForceConfirmX1, formatX1Mention, getX1DivisionKey, parseX1Score } from "../../../helpers/x1.js";
 import { formatDivisionLabel, replyX1, resolveOptionalTargetLid } from "../../../helpers/x1Messages.js";
 import { Command } from "../../../types/Command.js";
@@ -55,22 +57,50 @@ const forcarX1Command: Command = {
     }
 
     const { match, challengerStats, challengedStats } = outcome;
+    const eco = await settleMatchEconomy(from, match);
+    const xClan = await recordXClanMatch(from, match);
     const cDiv = formatDivisionLabel(getX1DivisionKey(challengerStats.points), t);
     const dDiv = formatDivisionLabel(getX1DivisionKey(challengedStats.points), t);
+
+    const lines = [
+      "✅ *PARTIDA CONFIRMADA PELO ADMIN*",
+      "",
+      `⚽ ${formatX1Mention(match.challenger)} *${match.challengerGoals} x ${match.challengedGoals}* ${formatX1Mention(match.challenged)}`,
+      "",
+      "📈 *Classificação atualizada:*",
+      `• ${formatX1Mention(match.challenger)}: *${challengerStats.points} pts* (${cDiv})`,
+      `• ${formatX1Mention(match.challenged)}: *${challengedStats.points} pts* (${dDiv})`,
+    ];
+
+    if (eco.challengerCoins > 0 || eco.challengedCoins > 0) {
+      lines.push(
+        "",
+        "🪙 *Moedas ganhas:*",
+        `• ${formatX1Mention(match.challenger)}: *+${eco.challengerCoins} moedas*`,
+        `• ${formatX1Mention(match.challenged)}: *+${eco.challengedCoins} moedas*`,
+      );
+    }
+
+    if (eco.payouts.length > 0) {
+      lines.push("", `🎲 *Apostas pagas:* ${eco.payouts.length} apostador(es) vencedor(es)!`);
+    } else if (eco.refunded.length > 0) {
+      lines.push("", `🎲 *Apostas devolvidas:* ${eco.refunded.length} aposta(s).`);
+    }
+
+    if (xClan.isXClan) {
+      lines.push(
+        "",
+        xClan.winnerClan
+          ? `🛡️ *XClã:* *[${xClan.winnerClan.tag}] ${xClan.winnerClan.name}* (+3 pts para o clã!)`
+          : `🛡️ *XClã:* *[${xClan.challengerClan.tag}]* e *[${xClan.challengedClan.tag}]* (+1 pt cada)`,
+      );
+    }
 
     await replyX1(
       misa,
       message,
       from,
-      [
-        "✅ *PARTIDA CONFIRMADA PELO ADMIN*",
-        "",
-        `⚽ ${formatX1Mention(match.challenger)} *${match.challengerGoals} x ${match.challengedGoals}* ${formatX1Mention(match.challenged)}`,
-        "",
-        "📈 *Classificação atualizada:*",
-        `• ${formatX1Mention(match.challenger)}: *${challengerStats.points} pts* (${cDiv})`,
-        `• ${formatX1Mention(match.challenged)}: *${challengedStats.points} pts* (${dDiv})`,
-      ].join("\n"),
+      lines.join("\n"),
       [match.challenger, match.challenged],
     );
   },

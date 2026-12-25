@@ -1,3 +1,4 @@
+import { refundMatchBets } from "../../../helpers/economy.js";
 import { adminCancelX1Match, formatX1Mention } from "../../../helpers/x1.js";
 import { replyX1, resolveOptionalTargetLid } from "../../../helpers/x1Messages.js";
 import { Command } from "../../../types/Command.js";
@@ -27,11 +28,14 @@ const cancelarX1Command: Command = {
     }
 
     const { match } = outcome;
+    const refundedBets = await refundMatchBets(from, match.id);
+    const refundNote = refundedBets > 0 ? `\n🎲 ${refundedBets} aposta(s) devolvida(s).` : "";
+
     await replyX1(
       misa,
       message,
       from,
-      `🛑 *PARTIDA X1 CANCELADA PELO ADMIN*\n\nO confronto entre ${formatX1Mention(match.challenger)} e ${formatX1Mention(match.challenged)} foi cancelado sem alteração no ranking.`,
+      `🛑 *PARTIDA X1 CANCELADA PELO ADMIN*\n\nO confronto entre ${formatX1Mention(match.challenger)} e ${formatX1Mention(match.challenged)} foi cancelado sem alteração no ranking.${refundNote}`,
       [match.challenger, match.challenged],
     );
   },
