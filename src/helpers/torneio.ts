@@ -12,8 +12,9 @@ export type TournamentMatch = {
   playerB: string | null;
   goalsA: number | null;
   goalsB: number | null;
+  reportedBy?: string | null;
   winnerId: string | null;
-  status: "pending" | "finished";
+  status: "pending" | "pending_confirm" | "finished";
 };
 
 export type TournamentData = {
@@ -266,7 +267,7 @@ export async function reportTournamentMatch(
     }
 
     const match = data.matches.find(
-      (m) => m.round === data.currentRound && m.status === "pending" && (m.playerA === targetUserId || m.playerB === targetUserId),
+      (m) => m.round === data.currentRound && m.status !== "finished" && (m.playerA === targetUserId || m.playerB === targetUserId),
     );
     if (!match || !match.playerA || !match.playerB) {
       result = { ok: false, reason: "match_not_found" };
@@ -276,6 +277,130 @@ export async function reportTournamentMatch(
     const isA = match.playerA === targetUserId;
     match.goalsA = isA ? goalsTarget : goalsOpponent;
     match.goalsB = isA ? goalsOpponent : goalsTarget;
+    match.winnerId = match.goalsA > match.goalsB ? match.playerA : match.playerB;
+    match.status = "finished";
+
+    const roundMatches = data.matches.filter((m) => m.round === data.currentRound);
+    let roundAdvanced = false;
+    let finished = false;
+
+    if (roundMatches.every((m) => m.status === "finished")) {
+      const winners = roundMatches.map((m) => m.winnerId).filter((id): id is string => Boolean(id));
+      if (winners.length === 1) {
+        data.status = "finished";
+        data.championId = winners[0];
+        finished = true;
+      } else {
+        data.currentRound += 1;
+        data.matches.push(...buildRoundMatches(winners, data.currentRound));
+        roundAdvanced = true;
+      }
+    }
+
+    result = { ok: true, tournament: data, match, roundAdvanced, finished };
+    return data;
+  });
+
+  return result;
+}
+
+export async function submitTournamentMatchResult(
+  groupId: string,
+  senderId: string,
+  myGoals: number,
+  opponentGoals: number,
+): Promise<
+  | { ok: true; tournament: TournamentData; match: TournamentMatch }
+  | { ok: false; reason: "no_tournament" | "not_running" | "match_not_found" | "draw_not_allowed" }
+> {
+  if (myGoals === opponentGoals) {
+    return { ok: false, reason: "draw_not_allowed" };
+  }
+
+  let result:
+    | { ok: true; tournament: TournamentData; match: TournamentMatch }
+    | { ok: false; reason: "no_tournament" | "not_running" | "match_not_found" | "draw_not_allowed" } = {
+    ok: false,
+    reason: "no_tournament",
+  };
+
+  await updateJson(torneioPath(groupId), storageOptions(), (data) => {
+    if (!data) {
+      result = { ok: false, reason: "no_tournament" };
+      return data;
+    }
+    if (data.status !== "in_progress") {
+      result = { ok: false, reason: "not_running" };
+      return data;
+    }
+
+    const match = data.matches.find(
+      (m) => m.round === data.currentRound && m.status !== "finished" && (m.playerA === senderId || m.playerB === senderId),
+    );
+    if (!match || !match.playerA || !match.playerB) {
+      result = { ok: false, reason: "match_not_found" };
+      return data;
+    }
+
+    const isA = match.playerA === senderId;
+    match.goalsA = isA ? myGoals : opponentGoals;
+    match.goalsB = isA ? opponentGoals : myGoals;
+    match.reportedBy = senderId;
+    match.status = "pending_confirm";
+
+    result = { ok: true, tournament: data, match };
+    return data;
+  });
+
+  return result;
+}
+
+export async function confirmTournamentMatchResult(
+  groupId: string,
+  confirmerId: string,
+): Promise<
+  | {
+    ok: true;
+    tournament: TournamentData;
+    match: TournamentMatch;
+    roundAdvanced: boolean;
+    finished: boolean;
+  }
+  | { ok: false; reason: "no_tournament" | "not_running" | "match_not_found" | "no_result_submitted" | "cannot_confirm_own" }
+> {
+  let result:
+    | { ok: true; tournament: TournamentData; match: TournamentMatch; roundAdvanced: boolean; finished: boolean }
+    | { ok: false; reason: "no_tournament" | "not_running" | "match_not_found" | "no_result_submitted" | "cannot_confirm_own" } = {
+    ok: false,
+    reason: "no_tournament",
+  };
+
+  await updateJson(torneioPath(groupId), storageOptions(), (data) => {
+    if (!data) {
+      result = { ok: false, reason: "no_tournament" };
+      return data;
+    }
+    if (data.status !== "in_progress") {
+      result = { ok: false, reason: "not_running" };
+      return data;
+    }
+
+    const match = data.matches.find(
+      (m) => m.round === data.currentRound && m.status !== "finished" && (m.playerA === confirmerId || m.playerB === confirmerId),
+    );
+    if (!match || !match.playerA || !match.playerB) {
+      result = { ok: false, reason: "match_not_found" };
+      return data;
+    }
+    if (match.status !== "pending_confirm" || match.goalsA === null || match.goalsB === null) {
+      result = { ok: false, reason: "no_result_submitted" };
+      return data;
+    }
+    if (match.reportedBy === confirmerId) {
+      result = { ok: false, reason: "cannot_confirm_own" };
+      return data;
+    }
+
     match.winnerId = match.goalsA > match.goalsB ? match.playerA : match.playerB;
     match.status = "finished";
 

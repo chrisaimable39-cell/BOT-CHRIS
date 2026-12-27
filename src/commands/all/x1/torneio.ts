@@ -1,11 +1,13 @@
 import {
   cancelTournament,
+  confirmTournamentMatchResult,
   createTournament,
   joinTournament,
   leaveTournament,
   readTournamentData,
   reportTournamentMatch,
   startTournament,
+  submitTournamentMatchResult,
 } from "../../../helpers/torneio.js";
 import { formatX1Mention, parseX1Score } from "../../../helpers/x1.js";
 import { replyX1, resolveOptionalTargetLid } from "../../../helpers/x1Messages.js";
@@ -34,8 +36,10 @@ const torneioCommand: Command = {
             `│ • *${prefix}torneio criar <Nome>* _(admin)_`,
             `│ • *${prefix}torneio entrar*`,
             `│ • *${prefix}torneio sair*`,
+            `│ • *${prefix}torneio placar 3-1* — enviar seu placar`,
+            `│ • *${prefix}torneio confirmar* — adversário confirma`,
             `│ • *${prefix}torneio iniciar* _(admin)_`,
-            `│ • *${prefix}torneio placar @jogador 3-1* _(admin)_`,
+            `│ • *${prefix}torneio forcar @jogador 3-1* _(admin)_`,
             `│ • *${prefix}torneio cancelar* _(admin)_`,
             "│",
             "╰─",
@@ -67,11 +71,13 @@ const torneioCommand: Command = {
             lines.push(`│ • ${formatX1Mention(m.playerA ?? "")} _(avança direto - folga)_`);
           } else if (m.status === "finished") {
             lines.push(`│ • ✅ ${formatX1Mention(m.playerA ?? "")} *${m.goalsA}x${m.goalsB}* ${formatX1Mention(m.playerB)}`);
+          } else if (m.status === "pending_confirm") {
+            lines.push(`│ • 📝 ${formatX1Mention(m.playerA ?? "")} *${m.goalsA}x${m.goalsB}* ${formatX1Mention(m.playerB)} _(aguarda confirmar)_`);
           } else {
             lines.push(`│ • ⏳ ${formatX1Mention(m.playerA ?? "")} 🆚 ${formatX1Mention(m.playerB)}`);
           }
         }
-        lines.push("│", `╰─ Admin regista placares com *${prefix}torneio placar @jogador 3-1*`);
+        lines.push("│", `╰─ Jogadores enviam *${prefix}torneio placar 3-1* e *${prefix}torneio confirmar*`);
       } else {
         if (tData.championId) mentions.push(tData.championId);
         lines.push(`│ 👑 *Campeão:* ${tData.championId ? formatX1Mention(tData.championId) : "—"}`);
@@ -170,36 +176,115 @@ const torneioCommand: Command = {
       return;
     }
 
-    if (sub === "placar" || sub === "resultado") {
-      if (!((await isAdmin()) || (await isOwner()))) {
-        await replyX1(misa, message, from, "❌ Apenas administradores podem registar placares do torneio.");
-        return;
-      }
+    if (sub === "placar" || sub === "resultado" || sub === "res" || sub === "forcar") {
       const target = await resolveOptionalTargetLid(message, misa);
-      if (target.status !== "ok") {
-        await replyX1(misa, message, from, `⚠️ Mencione um jogador da partida.\nUso: *${prefix}torneio placar @jogador 3-1*`);
-        return;
-      }
-      const scoreToken = rawArgs.replace(/@\S+/g, "").replace(/^\S+\s*/, "").trim();
-      const score = parseX1Score(scoreToken);
-      if (!score) {
-        await replyX1(misa, message, from, `⚠️ Placar inválido.\nUso: *${prefix}torneio placar @jogador 3-1*`);
+
+      // Se marcou um jogador, funciona como comando de Admin (forçar/registar direto)
+      if (target.status === "ok" || sub === "forcar") {
+        if (!((await isAdmin()) || (await isOwner()))) {
+          await replyX1(misa, message, from, `❌ Apenas administradores podem forçar placar de terceiros.\nPara enviar o seu próprio jogo, use: *${prefix}torneio placar 3-1*`);
+          return;
+        }
+        if (target.status !== "ok") {
+          await replyX1(misa, message, from, `⚠️ Mencione um jogador da partida.\nUso: *${prefix}torneio forcar @jogador 3-1*`);
+          return;
+        }
+        const scoreToken = rawArgs.replace(/@\S+/g, "").replace(/^\S+\s*/, "").trim();
+        const score = parseX1Score(scoreToken);
+        if (!score) {
+          await replyX1(misa, message, from, `⚠️ Placar inválido.\nUso: *${prefix}torneio forcar @jogador 3-1*`);
+          return;
+        }
+
+        const res = await reportTournamentMatch(from, target.lid, score.myGoals, score.opponentGoals);
+        if (!res.ok) {
+          if (res.reason === "draw_not_allowed") {
+            await replyX1(misa, message, from, "❌ Mata-mata não permite empate! Informe o placar com um vencedor.");
+            return;
+          }
+          await replyX1(misa, message, from, "❌ Partida pendente não encontrada para esse jogador nesta ronda.");
+          return;
+        }
+
+        const { tournament, match, roundAdvanced, finished } = res;
+        const lines = [
+          `✅ *Jogo do Torneio:* ${formatX1Mention(match.playerA ?? "")} *${match.goalsA}x${match.goalsB}* ${formatX1Mention(match.playerB ?? "")}`,
+        ];
+        const mentions = [match.playerA ?? "", match.playerB ?? ""].filter(Boolean);
+
+        if (finished && tournament.championId) {
+          mentions.push(tournament.championId);
+          lines.push("", `🏆👑 *CAMPEÃO DO TORNEIO ${tournament.name}:* ${formatX1Mention(tournament.championId)}!`);
+        } else if (roundAdvanced) {
+          lines.push("", `🆕 *RONDA ${tournament.currentRound} SORTEADA:*`);
+          for (const nm of tournament.matches.filter((m) => m.round === tournament.currentRound)) {
+            if (nm.playerA) mentions.push(nm.playerA);
+            if (nm.playerB) mentions.push(nm.playerB);
+            lines.push(
+              nm.playerB
+                ? `⚔️ ${formatX1Mention(nm.playerA ?? "")} 🆚 ${formatX1Mention(nm.playerB)}`
+                : `🪑 ${formatX1Mention(nm.playerA ?? "")} _(avança direto)_`,
+            );
+          }
+        }
+
+        await replyX1(misa, message, from, lines.join("\n"), mentions);
         return;
       }
 
-      const res = await reportTournamentMatch(from, target.lid, score.myGoals, score.opponentGoals);
+      // Jogador enviando o próprio placar: !torneio placar 3-1
+      const score = parseX1Score(args[1] ?? "");
+      if (!score) {
+        await replyX1(misa, message, from, `⚠️ Formato inválido.\nUso: *${prefix}torneio placar 3-1* _(seus golos - golos do adversário)_`);
+        return;
+      }
+
+      const res = await submitTournamentMatchResult(from, sender, score.myGoals, score.opponentGoals);
       if (!res.ok) {
         if (res.reason === "draw_not_allowed") {
           await replyX1(misa, message, from, "❌ Mata-mata não permite empate! Informe o placar com um vencedor.");
           return;
         }
-        await replyX1(misa, message, from, "❌ Partida pendente não encontrada para esse jogador nesta ronda.");
+        await replyX1(misa, message, from, "❌ Você não tem nenhuma partida pendente nesta ronda do torneio.");
+        return;
+      }
+
+      const { match } = res;
+      const opp = match.playerA === sender ? (match.playerB ?? "") : (match.playerA ?? "");
+      await replyX1(
+        misa,
+        message,
+        from,
+        [
+          "📝 *PLACAR DO TORNEIO ENVIADO!*",
+          "",
+          `⚽ ${formatX1Mention(match.playerA ?? "")} *${match.goalsA}x${match.goalsB}* ${formatX1Mention(match.playerB ?? "")}`,
+          "",
+          `⏳ ${formatX1Mention(opp)}, confirme com *${prefix}torneio confirmar*!`,
+        ].join("\n"),
+        [match.playerA ?? "", match.playerB ?? ""].filter(Boolean),
+      );
+      return;
+    }
+
+    if (sub === "confirmar") {
+      const res = await confirmTournamentMatchResult(from, sender);
+      if (!res.ok) {
+        if (res.reason === "cannot_confirm_own") {
+          await replyX1(misa, message, from, "🚫 Você não pode confirmar o próprio placar. Aguarde o seu adversário.");
+          return;
+        }
+        if (res.reason === "no_result_submitted") {
+          await replyX1(misa, message, from, `⚠️ Nenhum placar foi enviado ainda. Use *${prefix}torneio placar 3-1*.`);
+          return;
+        }
+        await replyX1(misa, message, from, "❌ Você não tem nenhuma partida do torneio pendente nesta ronda.");
         return;
       }
 
       const { tournament, match, roundAdvanced, finished } = res;
       const lines = [
-        `✅ *Jogo do Torneio:* ${formatX1Mention(match.playerA ?? "")} *${match.goalsA}x${match.goalsB}* ${formatX1Mention(match.playerB ?? "")}`,
+        `✅ *Jogo do Torneio confirmado:* ${formatX1Mention(match.playerA ?? "")} *${match.goalsA}x${match.goalsB}* ${formatX1Mention(match.playerB ?? "")}`,
       ];
       const mentions = [match.playerA ?? "", match.playerB ?? ""].filter(Boolean);
 
