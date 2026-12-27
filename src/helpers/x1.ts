@@ -392,6 +392,114 @@ export function rankX1Streaks(players: Iterable<X1PlayerStats>): X1PlayerStats[]
     });
 }
 
+export function rankX1TopLosses(players: Iterable<X1PlayerStats>): X1PlayerStats[] {
+  return [...players]
+    .filter((player) => player.matches > 0 && player.losses > 0)
+    .sort((a, b) => {
+      return b.losses - a.losses
+        || a.wins - b.wins
+        || b.goalsAgainst - a.goalsAgainst
+        || b.matches - a.matches
+        || a.userId.localeCompare(b.userId);
+    });
+}
+
+export type X1PairSummary = {
+  playerA: string;
+  playerB: string;
+  totalMatches: number;
+  winsA: number;
+  winsB: number;
+  draws: number;
+  goalsA: number;
+  goalsB: number;
+};
+
+function aggregateX1Pairs(data: X1GroupData): X1PairSummary[] {
+  const pairs = new Map<string, X1PairSummary>();
+
+  for (const match of data.confirmedMatches) {
+    const [playerA, playerB] = match.challenger < match.challenged
+      ? [match.challenger, match.challenged]
+      : [match.challenged, match.challenger];
+    const key = `${playerA}::${playerB}`;
+
+    let entry = pairs.get(key);
+    if (!entry) {
+      entry = { playerA, playerB, totalMatches: 0, winsA: 0, winsB: 0, draws: 0, goalsA: 0, goalsB: 0 };
+      pairs.set(key, entry);
+    }
+
+    const isAChallenger = match.challenger === playerA;
+    const gA = (isAChallenger ? match.challengerGoals : match.challengedGoals) ?? 0;
+    const gB = (isAChallenger ? match.challengedGoals : match.challengerGoals) ?? 0;
+
+    entry.totalMatches += 1;
+    entry.goalsA += gA;
+    entry.goalsB += gB;
+    if (gA > gB) entry.winsA += 1;
+    else if (gB > gA) entry.winsB += 1;
+    else entry.draws += 1;
+  }
+
+  return [...pairs.values()];
+}
+
+export function getX1Classics(data: X1GroupData): X1PairSummary[] {
+  return aggregateX1Pairs(data)
+    .filter((p) => p.totalMatches >= 2)
+    .sort((a, b) => {
+      return b.totalMatches - a.totalMatches
+        || Math.abs(a.winsA - a.winsB) - Math.abs(b.winsA - b.winsB)
+        || (b.goalsA + b.goalsB) - (a.goalsA + a.goalsB);
+    });
+}
+
+export type X1FreguesEntry = {
+  boss: string;
+  fregues: string;
+  totalMatches: number;
+  bossWins: number;
+  freguesWins: number;
+  draws: number;
+  bossGoals: number;
+  freguesGoals: number;
+};
+
+export function getX1Fregueses(data: X1GroupData, targetBossId?: string): X1FreguesEntry[] {
+  const entries: X1FreguesEntry[] = [];
+
+  for (const p of aggregateX1Pairs(data)) {
+    if (p.totalMatches < 2) continue;
+    if (p.winsA === p.winsB) continue;
+
+    const bossIsA = p.winsA > p.winsB;
+    const boss = bossIsA ? p.playerA : p.playerB;
+    const fregues = bossIsA ? p.playerB : p.playerA;
+    if (targetBossId && boss !== targetBossId) continue;
+
+    entries.push({
+      boss,
+      fregues,
+      totalMatches: p.totalMatches,
+      bossWins: bossIsA ? p.winsA : p.winsB,
+      freguesWins: bossIsA ? p.winsB : p.winsA,
+      draws: p.draws,
+      bossGoals: bossIsA ? p.goalsA : p.goalsB,
+      freguesGoals: bossIsA ? p.goalsB : p.goalsA,
+    });
+  }
+
+  return entries.sort((a, b) => {
+    const marginA = a.bossWins - a.freguesWins;
+    const marginB = b.bossWins - b.freguesWins;
+    return marginB - marginA
+      || b.bossWins - a.bossWins
+      || a.freguesWins - b.freguesWins
+      || b.totalMatches - a.totalMatches;
+  });
+}
+
 export function readX1GroupData(groupId: string): Promise<X1GroupData> {
   return readJson(x1FilePath(groupId), storageOptions());
 }
