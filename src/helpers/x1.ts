@@ -500,6 +500,119 @@ export function getX1Fregueses(data: X1GroupData, targetBossId?: string): X1Freg
   });
 }
 
+export function rankX1WorstDefense(players: Iterable<X1PlayerStats>): X1PlayerStats[] {
+  return [...players]
+    .filter((p) => p.matches > 0 && p.goalsAgainst > 0)
+    .sort((a, b) => {
+      const avgA = a.goalsAgainst / a.matches;
+      const avgB = b.goalsAgainst / b.matches;
+      return b.goalsAgainst - a.goalsAgainst
+        || avgB - avgA
+        || a.wins - b.wins
+        || a.userId.localeCompare(b.userId);
+    });
+}
+
+export function getX1Goleadas(data: X1GroupData, minDiff = 3): X1Match[] {
+  return data.confirmedMatches
+    .filter((m) => Math.abs((m.challengerGoals ?? 0) - (m.challengedGoals ?? 0)) >= minDiff)
+    .sort((a, b) => {
+      const diffA = Math.abs((a.challengerGoals ?? 0) - (a.challengedGoals ?? 0));
+      const diffB = Math.abs((b.challengerGoals ?? 0) - (b.challengedGoals ?? 0));
+      const totA = (a.challengerGoals ?? 0) + (a.challengedGoals ?? 0);
+      const totB = (b.challengerGoals ?? 0) + (b.challengedGoals ?? 0);
+      return diffB - diffA
+        || totB - totA
+        || Date.parse(b.confirmedAt ?? b.createdAt) - Date.parse(a.confirmedAt ?? a.createdAt);
+    });
+}
+
+export type X1WinRateEntry = {
+  stats: X1PlayerStats;
+  pct: number;
+};
+
+export function rankX1WinRate(players: Iterable<X1PlayerStats>, minMatches = 3): X1WinRateEntry[] {
+  const active = [...players].filter((p) => p.matches > 0);
+  const eligible = active.filter((p) => p.matches >= minMatches);
+  const pool = eligible.length > 0 ? eligible : active;
+
+  return pool
+    .map((stats) => ({
+      stats,
+      pct: Math.round((stats.points / (stats.matches * 3)) * 100),
+    }))
+    .sort((a, b) => {
+      const diffA = a.stats.goalsFor - a.stats.goalsAgainst;
+      const diffB = b.stats.goalsFor - b.stats.goalsAgainst;
+      return b.pct - a.pct
+        || b.stats.points - a.stats.points
+        || b.stats.matches - a.stats.matches
+        || diffB - diffA
+        || a.stats.userId.localeCompare(b.stats.userId);
+    });
+}
+
+export type X1GroupRecords = {
+  biggestBlowout: X1Match | null;
+  highestScoring: X1Match | null;
+  bestStreakPlayer: X1PlayerStats | null;
+  topPointsPlayer: X1PlayerStats | null;
+  bestHistoricalChampion: { userId: string; points: number; seasonNumber: number } | null;
+  totalMatches: number;
+  totalGoals: number;
+};
+
+export function getX1GroupRecords(data: X1GroupData): X1GroupRecords {
+  let biggestBlowout: X1Match | null = null;
+  let highestScoring: X1Match | null = null;
+  let totalGoals = 0;
+
+  for (const m of data.confirmedMatches) {
+    const gC = m.challengerGoals ?? 0;
+    const gD = m.challengedGoals ?? 0;
+    const diff = Math.abs(gC - gD);
+    const total = gC + gD;
+    totalGoals += total;
+
+    if (
+      diff > 0
+      && (!biggestBlowout
+        || diff > Math.abs((biggestBlowout.challengerGoals ?? 0) - (biggestBlowout.challengedGoals ?? 0)))
+    ) {
+      biggestBlowout = m;
+    }
+
+    if (
+      !highestScoring
+      || total > (highestScoring.challengerGoals ?? 0) + (highestScoring.challengedGoals ?? 0)
+    ) {
+      highestScoring = m;
+    }
+  }
+
+  const players = Object.values(data.players).filter((p) => p.matches > 0);
+  const bestStreakPlayer = [...players].sort((a, b) => b.bestStreak - a.bestStreak || b.points - a.points)[0] ?? null;
+  const topPointsPlayer = rankX1Players(players)[0] ?? null;
+
+  let bestHistoricalChampion: { userId: string; points: number; seasonNumber: number } | null = null;
+  for (const s of data.pastSeasons) {
+    if (s.champion && (!bestHistoricalChampion || s.championPoints > bestHistoricalChampion.points)) {
+      bestHistoricalChampion = { userId: s.champion, points: s.championPoints, seasonNumber: s.seasonNumber };
+    }
+  }
+
+  return {
+    biggestBlowout,
+    highestScoring,
+    bestStreakPlayer,
+    topPointsPlayer,
+    bestHistoricalChampion,
+    totalMatches: data.confirmedMatches.length,
+    totalGoals,
+  };
+}
+
 export function readX1GroupData(groupId: string): Promise<X1GroupData> {
   return readJson(x1FilePath(groupId), storageOptions());
 }
