@@ -45,6 +45,7 @@ const menuGrupoCommand: Command = {
         `│  ♡ ${prefix}topderrotas`,
         `│  ♡ ${prefix}classico`,
         `│  ♡ ${prefix}fregues`,
+        `│  ♡ ${prefix}boladeouro`,
         `│  ♡ ${prefix}regrasx1`,
         `│  ♡ ${prefix}historico`,
         `│  ♡ ${prefix}comparar`,
