@@ -53,6 +53,7 @@ const menuGrupoCommand: Command = {
         `│  ♡ ${prefix}potw`,
         `│  ♡ ${prefix}scout`,
         `│  ♡ ${prefix}inativosx1`,
+        `│  ♡ ${prefix}jornal`,
         `│  ♡ ${prefix}md3`,
         `│  ♡ ${prefix}liga`,
         `│  ♡ ${prefix}regrasx1`,
