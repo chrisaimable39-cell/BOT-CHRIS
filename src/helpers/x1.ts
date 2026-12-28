@@ -613,6 +613,106 @@ export function getX1GroupRecords(data: X1GroupData): X1GroupRecords {
   };
 }
 
+export function getX1WeeklyPotw(data: X1GroupData, nowMs = Date.now()): X1PlayerStats[] {
+  const cutoff = nowMs - 7 * 24 * 60 * 60 * 1000;
+  const recentMatches = data.confirmedMatches.filter((m) => {
+    const ts = Date.parse(m.confirmedAt ?? m.createdAt);
+    return Number.isFinite(ts) && ts >= cutoff;
+  });
+
+  if (recentMatches.length === 0) return [];
+  const weeklyPlayers = recomputePlayersFromConfirmedMatches(recentMatches);
+  return rankX1Players(Object.values(weeklyPlayers));
+}
+
+export type X1ScoutReport = {
+  stats: X1PlayerStats;
+  recentForm: Array<"W" | "D" | "L">;
+  biggestVictim: { userId: string; wins: number; draws: number; losses: number } | null;
+  biggestNemesis: { userId: string; wins: number; draws: number; losses: number } | null;
+  playStyle: string;
+};
+
+export function getX1PlayerScout(data: X1GroupData, playerId: string): X1ScoutReport | null {
+  const stats = data.players[playerId];
+  if (!stats || stats.matches === 0) return null;
+
+  const playerMatches = data.confirmedMatches.filter(
+    (m) => m.challenger === playerId || m.challenged === playerId,
+  );
+
+  const recentForm: Array<"W" | "D" | "L"> = playerMatches.slice(-5).map((m) => {
+    const isC = m.challenger === playerId;
+    const myG = (isC ? m.challengerGoals : m.challengedGoals) ?? 0;
+    const oppG = (isC ? m.challengedGoals : m.challengerGoals) ?? 0;
+    if (myG > oppG) return "W";
+    if (myG < oppG) return "L";
+    return "D";
+  });
+
+  const vsMap = new Map<string, { wins: number; draws: number; losses: number }>();
+  for (const m of playerMatches) {
+    const isC = m.challenger === playerId;
+    const opp = isC ? m.challenged : m.challenger;
+    const myG = (isC ? m.challengerGoals : m.challengedGoals) ?? 0;
+    const oppG = (isC ? m.challengedGoals : m.challengerGoals) ?? 0;
+    const rec = vsMap.get(opp) ?? { wins: 0, draws: 0, losses: 0 };
+    if (myG > oppG) rec.wins += 1;
+    else if (myG < oppG) rec.losses += 1;
+    else rec.draws += 1;
+    vsMap.set(opp, rec);
+  }
+
+  let biggestVictim: X1ScoutReport["biggestVictim"] = null;
+  let biggestNemesis: X1ScoutReport["biggestNemesis"] = null;
+
+  for (const [oppId, rec] of vsMap.entries()) {
+    const net = rec.wins - rec.losses;
+    if (net > 0 && (!biggestVictim || net > biggestVictim.wins - biggestVictim.losses || rec.wins > biggestVictim.wins)) {
+      biggestVictim = { userId: oppId, ...rec };
+    }
+    if (net < 0 && (!biggestNemesis || net < biggestNemesis.wins - biggestNemesis.losses || rec.losses > biggestNemesis.losses)) {
+      biggestNemesis = { userId: oppId, ...rec };
+    }
+  }
+
+  const avgScored = stats.goalsFor / stats.matches;
+  const avgConceded = stats.goalsAgainst / stats.matches;
+  const drawRate = stats.draws / stats.matches;
+
+  let playStyle = "⚖️ Equilibrado";
+  if (avgScored >= 2.5 && avgConceded <= 1.2) playStyle = "👑 Completo / Dominante";
+  else if (avgScored >= 2.5) playStyle = "🔥 Ataque Mortal";
+  else if (avgConceded <= 1.0) playStyle = "🧱 Muralha Defensiva";
+  else if (drawRate >= 0.4) playStyle = "🤝 Estrategista / Rei dos Empates";
+  else if (avgConceded >= 2.5) playStyle = "⚡ Jogo Aberto (Tudo ou Nada)";
+
+  return { stats, recentForm, biggestVictim, biggestNemesis, playStyle };
+}
+
+export function getX1InactivePlayers(
+  data: X1GroupData,
+  minDays = 7,
+  nowMs = Date.now(),
+): Array<{ stats: X1PlayerStats; daysInactive: number }> {
+  const thresholdMs = minDays * 24 * 60 * 60 * 1000;
+  const result: Array<{ stats: X1PlayerStats; daysInactive: number }> = [];
+
+  for (const stats of Object.values(data.players)) {
+    if (stats.matches === 0) continue;
+    const lastMs = stats.lastMatchAt ? Date.parse(stats.lastMatchAt) : 0;
+    const elapsed = Number.isFinite(lastMs) && lastMs > 0 ? nowMs - lastMs : thresholdMs;
+    if (elapsed >= thresholdMs) {
+      result.push({
+        stats,
+        daysInactive: Math.max(minDays, Math.floor(elapsed / (24 * 60 * 60 * 1000))),
+      });
+    }
+  }
+
+  return result.sort((a, b) => b.daysInactive - a.daysInactive || b.stats.points - a.stats.points);
+}
+
 export function readX1GroupData(groupId: string): Promise<X1GroupData> {
   return readJson(x1FilePath(groupId), storageOptions());
 }
